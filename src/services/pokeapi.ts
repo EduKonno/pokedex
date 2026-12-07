@@ -9,6 +9,7 @@ import { TYPE_META } from '../data/typeChart';
 
 const POKEAPI_BASE = 'https://pokeapi.co/api/v2';
 const INDEX_CACHE_KEY = 'pokedex_pokemon_index_v1';
+const detailsMemoryCache = new Map<string, PokemonDetails>();
 
 const STAT_LABELS: Record<string, string> = {
   hp: 'HP',
@@ -111,36 +112,47 @@ export async function fetchPokemonDetails(query: string | number): Promise<Pokem
     throw new Error('Informe o nome ou número de um Pokémon.');
   }
 
-  let pokemonRes = await fetch(`${POKEAPI_BASE}/pokemon/${encodeURIComponent(normalized)}`);
+  const cached = detailsMemoryCache.get(normalized);
+  if (cached) {
+    return cached;
+  }
+
+  // Fetch pokemon and species in parallel to cut round-trip latency in half
+  const [pokemonInitialRes, speciesInitialRes] = await Promise.all([
+    fetch(`${POKEAPI_BASE}/pokemon/${encodeURIComponent(normalized)}`).catch(() => null),
+    fetch(`${POKEAPI_BASE}/pokemon-species/${encodeURIComponent(normalized)}`).catch(() => null),
+  ]);
+
+  let pokemonRes = pokemonInitialRes;
+  let speciesData: any = null;
+
+  if (speciesInitialRes && speciesInitialRes.ok) {
+    speciesData = await speciesInitialRes.json().catch(() => null);
+  }
 
   // Fallback: if species slug works (e.g. "deoxys", "giratina", "mimikyu", "wormadam")
-  if (!pokemonRes.ok) {
-    const speciesFallback = await fetch(
-      `${POKEAPI_BASE}/pokemon-species/${encodeURIComponent(normalized)}`
-    );
-    if (speciesFallback.ok) {
-      const spData = await speciesFallback.json();
-      const defaultVariety = spData.varieties?.find((v: any) => v.is_default)?.pokemon?.name;
-      if (defaultVariety) {
-        pokemonRes = await fetch(`${POKEAPI_BASE}/pokemon/${encodeURIComponent(defaultVariety)}`);
-      }
+  if (!pokemonRes || !pokemonRes.ok) {
+    const defaultVariety = speciesData?.varieties?.find((v: any) => v.is_default)?.pokemon?.name;
+    if (defaultVariety) {
+      pokemonRes = await fetch(`${POKEAPI_BASE}/pokemon/${encodeURIComponent(defaultVariety)}`);
     }
   }
 
-  if (!pokemonRes.ok) {
+  if (!pokemonRes || !pokemonRes.ok) {
     throw new Error(`Pokémon "${query}" não encontrado na PokéAPI.`);
   }
 
   const pData = await pokemonRes.json();
 
-  let speciesData: any = null;
-  try {
-    const spRes = await fetch(pData.species.url);
-    if (spRes.ok) {
-      speciesData = await spRes.json();
+  if (!speciesData && pData.species?.url) {
+    try {
+      const spRes = await fetch(pData.species.url);
+      if (spRes.ok) {
+        speciesData = await spRes.json();
+      }
+    } catch {
+      // Species metadata is optional
     }
-  } catch {
-    // Species metadata is optional
   }
 
   let evolutionChain: EvolutionStage | null = null;
@@ -205,7 +217,7 @@ export async function fetchPokemonDetails(query: string | number): Promise<Pokem
 
   const habitatRaw = speciesData?.habitat?.name as string | undefined;
 
-  return {
+  const result: PokemonDetails = {
     id: pData.id,
     slug: pData.name,
     name: formatPokemonName(speciesData?.name || pData.name),
@@ -226,6 +238,11 @@ export async function fetchPokemonDetails(query: string | number): Promise<Pokem
     isMythical: Boolean(speciesData?.is_mythical),
     evolutionChain,
   };
+
+  detailsMemoryCache.set(normalized, result);
+  detailsMemoryCache.set(String(result.id), result);
+  detailsMemoryCache.set(result.slug, result);
+  return result;
 }
 
 export async function fetchPokemonIndex(): Promise<PokemonIndexItem[]> {

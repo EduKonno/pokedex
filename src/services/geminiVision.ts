@@ -1,8 +1,9 @@
-import { GeminiScanResult } from '../types/pokemon';
+import { GeminiScanResult, ScanRejectionType } from '../types/pokemon';
 
 const FALLBACK_MODELS = [
-  'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-3.5-flash-lite',
   'gemini-3.5-flash',
   'gemini-3.8-flash',
   'gemini-flash-latest',
@@ -23,7 +24,11 @@ const EXCLUDED_TOKENS = [
   'bisociative',
 ];
 
+const MODEL_CACHE_STORAGE_KEY = 'pokedex_gemini_models_v2';
+const MODEL_CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 3; // 3 days
+
 const discoveredCache = new Map<string, string[]>();
+const noThinkingModels = new Set<string>();
 
 export class GeminiApiError extends Error {
   code: 'MISSING_KEY' | 'INVALID_KEY' | 'RATE_LIMIT' | 'NETWORK' | 'PARSE' | 'UNKNOWN';
@@ -40,7 +45,7 @@ export class GeminiApiError extends Error {
 export async function resizeImageDataUrl(
   dataUrl: string,
   maxDimension: number,
-  quality = 0.82
+  quality = 0.74
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -64,14 +69,58 @@ export async function resizeImageDataUrl(
   });
 }
 
+function getKeyFingerprint(apiKey: string): string {
+  return apiKey.slice(-8);
+}
+
+function readPersistedModels(apiKey: string): string[] | null {
+  try {
+    const raw = localStorage.getItem(MODEL_CACHE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      fp?: string;
+      ts?: number;
+      models?: string[];
+    };
+    if (
+      parsed.fp === getKeyFingerprint(apiKey) &&
+      typeof parsed.ts === 'number' &&
+      Date.now() - parsed.ts < MODEL_CACHE_TTL_MS &&
+      Array.isArray(parsed.models) &&
+      parsed.models.length > 0
+    ) {
+      return parsed.models;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function persistModels(apiKey: string, models: string[]): void {
+  try {
+    localStorage.setItem(
+      MODEL_CACHE_STORAGE_KEY,
+      JSON.stringify({
+        fp: getKeyFingerprint(apiKey),
+        ts: Date.now(),
+        models: models.slice(0, 8),
+      })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function scoreModel(id: string): number {
   const lower = id.toLowerCase();
   let score = 0;
 
   if (lower.includes('flash')) score += 1000;
-  if (lower.includes('flash-lite')) score -= 40;
-  if (lower.includes('latest')) score += 25;
-  if (lower.includes('preview') || lower.includes('exp')) score -= 15;
+  // Slightly prefer fast flash-lite or flash models
+  if (lower.includes('flash-lite')) score += 20;
+  if (lower.includes('latest')) score += 15;
+  if (lower.includes('preview') || lower.includes('exp')) score -= 20;
 
   const verMatch = lower.match(/gemini-(\d+(?:\.\d+)?)/);
   if (verMatch) {
@@ -82,9 +131,15 @@ function scoreModel(id: string): number {
 }
 
 async function discoverAvailableModels(apiKey: string): Promise<string[]> {
-  const cached = discoveredCache.get(apiKey);
-  if (cached && cached.length > 0) {
-    return cached;
+  const memCached = discoveredCache.get(apiKey);
+  if (memCached && memCached.length > 0) {
+    return memCached;
+  }
+
+  const stored = readPersistedModels(apiKey);
+  if (stored) {
+    discoveredCache.set(apiKey, stored);
+    return stored;
   }
 
   let res: Response;
@@ -128,26 +183,58 @@ async function discoverAvailableModels(apiKey: string): Promise<string[]> {
   const unique = Array.from(new Set([...candidates, ...FALLBACK_MODELS]));
   if (candidates.length > 0) {
     discoveredCache.set(apiKey, unique);
+    persistModels(apiKey, unique);
   }
   return unique;
 }
 
-const PROMPT = `Você é o sistema de visão computacional de uma Pokédex oficial.
-Analise a imagem enviada e identifique qual Pokémon aparece nela (pode ser uma carta TCG, pelúcia, boneco/action figure, desenho feito à mão, tela de celular/TV/jogo, pôster ou ilustração).
-Responda EXCLUSIVAMENTE em JSON válido com esta estrutura exata:
-{
-  "identified": true ou false,
-  "pokemonName": "Nome oficial do Pokémon (ex: Pikachu, Charizard, Mr. Mime)",
-  "englishSlug": "slug em inglês compatível com a PokéAPI (tudo minúsculo com hífen, ex: pikachu, mr-mime, ho-oh, nidoran-m, charizard)",
-  "pokedexNumber": número inteiro da Pokédex Nacional ou null,
-  "confidence": "alta" | "media" | "baixa",
-  "visualNote": "frase curta em português (até 70 caracteres) descrevendo como ele aparece na foto, ex: 'Desenho do Pikachu no papel' ou 'Carta ilustrada do Pikachu'",
-  "descriptionPt": "descrição envolvente estilo Pokédex em português do Brasil (2 frases curtas, máximo 220 caracteres) sobre este Pokémon"
-}
+const PROMPT = `Scanner visual da Pokédex. Identifique se há um Pokémon oficial na foto (carta, pelúcia, boneco, desenho à mão, tela ou ilustração).
+Retorne APENAS JSON:
+{"identified":boolean,"rejectionType":"none"|"not_pokemon_animal"|"no_pokemon","pokemonName":string,"englishSlug":string,"pokedexNumber":number|null,"confidence":"alta"|"media"|"baixa","visualNote":string,"descriptionPt":string}
 Regras:
-- Se houver vários Pokémon na imagem, identifique o mais central ou em maior destaque.
-- Se realmente não houver nenhum Pokémon reconhecível na foto, retorne "identified": false, "pokemonName": "", "englishSlug": "", "pokedexNumber": null, "confidence": "baixa", "visualNote": "Nenhum Pokémon identificado na imagem", "descriptionPt": "".
-- Para formas regionais ou mega evoluções, use o slug base da PokéAPI (ex: "vulpix" ou "charizard") para garantir que seja encontrado na PokéAPI.`;
+1. Se for um Pokémon oficial: identified=true, rejectionType="none", englishSlug=slug base da PokéAPI (ex: pikachu, mr-mime, ho-oh, charizard), visualNote=frase curta em PT-BR (<=60 chars), descriptionPt=descrição estilo Pokédex em PT-BR (1-2 frases, <=180 chars).
+2. Se NÃO for Pokémon, mas houver um animal real (ex: cachorro, gato, pássaro, peixe, inseto) ou criatura/personagem que não é Pokémon: identified=false, rejectionType="not_pokemon_animal", visualNote=nome curto do animal/ser em PT-BR (ex: "Cachorro"), pokemonName="", englishSlug="", pokedexNumber=null, descriptionPt="".
+3. Se NÃO houver Pokémon nem animal na foto (objeto comum, parede, paisagem, ambiente vazio ou borrado): identified=false, rejectionType="no_pokemon", visualNote="", pokemonName="", englishSlug="", pokedexNumber=null, descriptionPt="".`;
+
+async function requestModel(
+  model: string,
+  apiKey: string,
+  base64Data: string,
+  disableThinking: boolean
+): Promise<Response> {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const generationConfig: Record<string, unknown> = {
+    temperature: 0.1,
+    maxOutputTokens: 240,
+    responseMimeType: 'application/json',
+  };
+
+  if (disableThinking) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+
+  return fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [
+        {
+          parts: [
+            { text: PROMPT },
+            {
+              inline_data: {
+                mime_type: 'image/jpeg',
+                data: base64Data,
+              },
+            },
+          ],
+        },
+      ],
+      generationConfig,
+    }),
+  });
+}
 
 export async function identifyPokemonWithGemini(
   imageDataUrl: string,
@@ -161,52 +248,54 @@ export async function identifyPokemonWithGemini(
     );
   }
 
-  const compressed = await resizeImageDataUrl(imageDataUrl, 840, 0.82);
+  // 512px JPEG (~35-55KB) keeps upload & vision tokens super fast without hurting recognition
+  const compressed = await resizeImageDataUrl(imageDataUrl, 512, 0.74);
   const base64Data = compressed.split(',')[1];
   if (!base64Data) {
     throw new GeminiApiError('Imagem inválida para análise.', 'PARSE');
   }
 
   const candidateModels = await discoverAvailableModels(cleanKey);
-  const maxAttempts = Math.min(candidateModels.length, 6);
+  const maxAttempts = Math.min(candidateModels.length, 5);
 
   let lastError: GeminiApiError | null = null;
   let hitRateLimit = false;
 
   for (let i = 0; i < maxAttempts; i++) {
     const model = candidateModels[i];
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+    const tryDisableThinking = !noThinkingModels.has(model);
 
     let res: Response;
     try {
-      res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: PROMPT },
-                {
-                  inline_data: {
-                    mime_type: 'image/jpeg',
-                    data: base64Data,
-                  },
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.2,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
+      res = await requestModel(model, cleanKey, base64Data, tryDisableThinking);
     } catch {
       throw new GeminiApiError(
         'Sem conexão com a Gemini API. Verifique sua internet ou use a busca manual.',
         'NETWORK'
       );
+    }
+
+    // If the model rejects thinkingConfig, retry same model without it immediately
+    if (res.status === 400 && tryDisableThinking) {
+      const errBody = await res.json().catch(() => null);
+      const msg = String(errBody?.error?.message || '');
+      if (msg.toLowerCase().includes('api key')) {
+        throw new GeminiApiError(msg, 'INVALID_KEY');
+      }
+      if (msg.toLowerCase().includes('thinking') || msg.toLowerCase().includes('budget')) {
+        noThinkingModels.add(model);
+        try {
+          res = await requestModel(model, cleanKey, base64Data, false);
+        } catch {
+          throw new GeminiApiError(
+            'Sem conexão com a Gemini API. Verifique sua internet ou use a busca manual.',
+            'NETWORK'
+          );
+        }
+      } else {
+        lastError = new GeminiApiError(msg || `Modelo ${model} indisponível.`, 'UNKNOWN');
+        continue;
+      }
     }
 
     if (res.status === 401 || res.status === 403) {
@@ -228,7 +317,7 @@ export async function identifyPokemonWithGemini(
     if (res.status === 429) {
       hitRateLimit = true;
       lastError = new GeminiApiError(
-        'Limite gratuito da Gemini API atingido no momento. Aguarde alguns segundos ou use a busca manual.',
+        'Limite gratuito da Gemini API atingido no momento. Aguarde alguns segundos ou tente novamente.',
         'RATE_LIMIT'
       );
       continue;
@@ -258,11 +347,21 @@ export async function identifyPokemonWithGemini(
         .trim();
       const parsed = JSON.parse(cleaned) as Partial<GeminiScanResult>;
 
-      // Promote working model to front of cache for instant future scans
-      discoveredCache.set(cleanKey, [model, ...candidateModels.filter((m) => m !== model)]);
+      // Promote & persist working model for instant next scans
+      const reordered = [model, ...candidateModels.filter((m) => m !== model)];
+      discoveredCache.set(cleanKey, reordered);
+      persistModels(cleanKey, reordered);
+
+      const identified = Boolean(parsed.identified && (parsed.englishSlug || parsed.pokemonName));
+      let rejectionType: ScanRejectionType = 'none';
+      if (!identified) {
+        rejectionType =
+          parsed.rejectionType === 'not_pokemon_animal' ? 'not_pokemon_animal' : 'no_pokemon';
+      }
 
       return {
-        identified: Boolean(parsed.identified && (parsed.englishSlug || parsed.pokemonName)),
+        identified,
+        rejectionType,
         pokemonName: parsed.pokemonName || '',
         englishSlug: (parsed.englishSlug || parsed.pokemonName || '').toLowerCase().trim(),
         pokedexNumber: typeof parsed.pokedexNumber === 'number' ? parsed.pokedexNumber : null,
@@ -280,7 +379,7 @@ export async function identifyPokemonWithGemini(
 
   if (hitRateLimit) {
     throw new GeminiApiError(
-      'Limite gratuito da Gemini API atingido no momento. Aguarde alguns segundos ou use a busca manual.',
+      'Limite gratuito da Gemini API atingido no momento. Aguarde alguns segundos ou tente novamente.',
       'RATE_LIMIT'
     );
   }

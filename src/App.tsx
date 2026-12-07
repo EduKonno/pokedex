@@ -69,9 +69,11 @@ export default function App() {
 
   const [scanStatusText, setScanStatusText] = useState('ANALISANDO ESPÉCIE...');
   const [fallbackNotice, setFallbackNotice] = useState<{
+    title?: string;
     message: string;
     isError: boolean;
     needsKey: boolean;
+    lcdLabel?: string;
   } | null>(null);
   const [fallbackSearch, setFallbackSearch] = useState('');
   const [lockedToast, setLockedToast] = useState<string | null>(null);
@@ -295,13 +297,42 @@ export default function App() {
         if (!result.identified) {
           playErrorSfx(settings.playSfx);
           flashOrb('error');
-          setFallbackNotice({
-            message:
-              result.visualNote ||
-              'Nenhum Pokémon reconhecível foi detectado nesta foto. Tente aproximar ou informar abaixo.',
-            isError: false,
-            needsKey: false,
-          });
+
+          if (result.rejectionType === 'not_pokemon_animal') {
+            const detail = result.visualNote
+              ? `Detectado: ${result.visualNote}. Aponte para um Pokémon!`
+              : 'Aponte a câmera para um Pokémon para registrar.';
+            setFallbackNotice({
+              title: 'Isso não é um Pokémon.',
+              message: detail,
+              isError: false,
+              needsKey: false,
+              lcdLabel: 'NÃO É POKÉMON',
+            });
+            if (settings.autoSpeak) {
+              speakPokedexEntry(
+                'Isso não é um Pokémon.',
+                () => setIsSpeaking(true),
+                () => setIsSpeaking(false)
+              );
+            }
+          } else {
+            setFallbackNotice({
+              title: 'Nenhum Pokémon encontrado.',
+              message: 'Não há nenhum Pokémon ou criatura visível nesta foto. Tente aproximar e fotografar novamente.',
+              isError: false,
+              needsKey: false,
+              lcdLabel: 'NENHUM POKÉMON',
+            });
+            if (settings.autoSpeak) {
+              speakPokedexEntry(
+                'Nenhum Pokémon encontrado.',
+                () => setIsSpeaking(true),
+                () => setIsSpeaking(false)
+              );
+            }
+          }
+
           setMode('scan-fallback');
           return;
         }
@@ -326,7 +357,7 @@ export default function App() {
         setMode('scan-fallback');
       }
     },
-    [openPokemonByQuery, settings.apiKey, settings.playSfx]
+    [openPokemonByQuery, settings.apiKey, settings.autoSpeak, settings.playSfx]
   );
 
   const handleSaveSettings = (next: PokedexSettings) => {
@@ -416,8 +447,8 @@ export default function App() {
     lcdTitle = `DEX: ${discoveredIds.size} / 1025`;
     lcdSub = `${history.length} ESCANEAMENTOS`;
   } else if (mode === 'scan-fallback') {
-    lcdTitle = 'AÇÃO NECESSÁRIA';
-    lcdSub = 'IDENTIFIQUE OU CONFIGURE IA';
+    lcdTitle = fallbackNotice?.lcdLabel || 'AÇÃO NECESSÁRIA';
+    lcdSub = fallbackNotice?.lcdLabel ? 'TENTE OUTRA FOTO' : 'IDENTIFIQUE OU CONFIGURE IA';
   }
 
   const orbClass = [
@@ -593,7 +624,21 @@ export default function App() {
                     <div className={`notice-box ${fallbackNotice.isError ? 'error' : ''}`}>
                       <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
                         <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-                        <span>{fallbackNotice.message}</span>
+                        <div>
+                          {fallbackNotice.title && (
+                            <div
+                              style={{
+                                fontFamily: 'var(--font-display)',
+                                fontWeight: 700,
+                                fontSize: 14,
+                                marginBottom: 3,
+                              }}
+                            >
+                              {fallbackNotice.title}
+                            </div>
+                          )}
+                          <span>{fallbackNotice.message}</span>
+                        </div>
                       </div>
                       {fallbackNotice.needsKey && (
                         <button

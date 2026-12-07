@@ -60,8 +60,11 @@ export interface PokemonDetails {
   evolutionChain: EvolutionStage | null;
 }
 
+export type ScanRejectionType = 'none' | 'not_pokemon_animal' | 'no_pokemon';
+
 export interface GeminiScanResult {
   identified: boolean;
+  rejectionType: ScanRejectionType;
   pokemonName: string;
   englishSlug: string;
   pokedexNumber: number | null;
