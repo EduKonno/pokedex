@@ -41,6 +41,7 @@ export function loadSettings(): PokedexSettings {
     const parsed = JSON.parse(raw) as Partial<PokedexSettings>;
     const validTolerance =
       parsed.animalTolerance === 'strict' ||
+      parsed.animalTolerance === 'high_match' ||
       parsed.animalTolerance === 'balanced' ||
       parsed.animalTolerance === 'relaxed'
         ? parsed.animalTolerance

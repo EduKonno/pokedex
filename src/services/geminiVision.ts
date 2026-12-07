@@ -188,6 +188,7 @@ async function discoverAvailableModels(apiKey: string): Promise<string[]> {
 
 function getMinSimilarityThreshold(tolerance: AnimalTolerance): number {
   if (tolerance === 'strict') return 101;
+  if (tolerance === 'high_match') return 85;
   if (tolerance === 'relaxed') return 45;
   return 65;
 }
@@ -196,7 +197,11 @@ function buildPrompt(tolerance: AnimalTolerance): string {
   const animalRule =
     tolerance === 'strict'
       ? `2. Se NÃO for um Pokémon oficial, mas houver um animal real (ex: cachorro, gato, pássaro, peixe, inseto), pessoa ou personagem de outra obra: identified=false, rejectionType="not_pokemon_animal", isRealAnimalMatch=false, similarityPercent=0, visualNote="nome curto do animal/ser em PT-BR (ex: Cachorro)", pokemonName="", englishSlug="", pokedexNumber=null, descriptionPt="".`
-      : tolerance === 'relaxed'
+      : tolerance === 'high_match'
+        ? `2. Se for um ANIMAL REAL: aplique uma taxa de tolerância RIGOROSA (semelhança visual >= 85% considerando espécie, cor, padrão e formato muito fiéis):
+   - Somente aceite se o animal real for quase idêntico a um Pokémon inspirado diretamente nele (ex: lagarta verde listrada->caterpie, pombo cinza->pidove, peixe-dourado laranja/branco->goldeen, corgi->yamper, gato siamês/creme->meowth, raposa vermelha->vulpix, caranguejo vermelho->krabby). Nesse caso: identified=true, rejectionType="none", isRealAnimalMatch=true, similarityPercent=(número inteiro 85-98), visualNote="frase curta em PT-BR (ex: 'Corgi muito semelhante ao Yamper')", descriptionPt=descrição estilo Pokédex em PT-BR.
+   - Se a semelhança for menor que 85%, ou se for uma PESSOA ou personagem de outra obra: identified=false, rejectionType="not_pokemon_animal", isRealAnimalMatch=false, similarityPercent=(0-84), visualNote="nome curto em PT-BR (ex: 'Cachorro')", pokemonName="", englishSlug="", pokedexNumber=null, descriptionPt="".`
+        : tolerance === 'relaxed'
         ? `2. Se for um ANIMAL REAL (ex: cachorro, gato, pássaro, peixe, tartaruga, sapo, lagarta, borboleta, coelho, hamster, raposa, pato, coruja, cavalo, inseto etc.) que lembre algum Pokémon baseado nesse animal (taxa de tolerância ALTA, semelhança >= 45%):
    - Associe ao Pokémon mais semelhante em espécie/cor/aparência (ex: corgi->yamper, cachorro laranja->growlithe, gato->meowth/litten/skitty, pombo->pidove/pidgey, tartaruga->squirtle, peixe dourado->goldeen/magikarp, lagarta->caterpie, sapo->froakie/politoed, pato->psyduck, raposa->vulpix, rato->rattata/pikachu).
    - Retorne identified=true, rejectionType="none", isRealAnimalMatch=true, similarityPercent=(número inteiro 45-95), visualNote="frase curta em PT-BR (ex: 'Cachorro semelhante ao Growlithe')", descriptionPt=descrição estilo Pokédex em PT-BR.

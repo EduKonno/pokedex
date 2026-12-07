@@ -3,9 +3,10 @@ import { Check, Download, Eye, EyeOff, KeyRound, X } from 'lucide-react';
 import { AnimalTolerance, PokedexSettings } from '../types/pokemon';
 
 const TOLERANCE_OPTIONS: { value: AnimalTolerance; label: string; desc: string }[] = [
-  { value: 'strict', label: 'Estrita', desc: 'Só aceita Pokémon oficiais (rejeita animais reais)' },
-  { value: 'balanced', label: 'Equilibrada', desc: 'Aceita animais reais bem parecidos com Pokémon (≥ 65%)' },
-  { value: 'relaxed', label: 'Alta', desc: 'Associa quase qualquer pet/animal ao Pokémon mais parecido (≥ 45%)' },
+  { value: 'strict', label: 'Estrita', desc: 'Só aceita Pokémon oficiais (rejeita todos os animais reais)' },
+  { value: 'high_match', label: '85%+', desc: 'Só aceita animais reais com altíssima semelhança (≥ 85%)' },
+  { value: 'balanced', label: '65%+', desc: 'Equilibrada: aceita animais reais bem parecidos com Pokémon (≥ 65%)' },
+  { value: 'relaxed', label: '45%+', desc: 'Alta: associa quase qualquer pet/animal ao Pokémon mais parecido (≥ 45%)' },
 ];
 
 interface SettingsModalProps {

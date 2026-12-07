@@ -61,7 +61,7 @@ export interface PokemonDetails {
 }
 
 export type ScanRejectionType = 'none' | 'not_pokemon_animal' | 'no_pokemon';
-export type AnimalTolerance = 'strict' | 'balanced' | 'relaxed';
+export type AnimalTolerance = 'strict' | 'high_match' | 'balanced' | 'relaxed';
 
 export interface GeminiScanResult {
   identified: boolean;
