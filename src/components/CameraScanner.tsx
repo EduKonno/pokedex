@@ -1,5 +1,5 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { Camera, ImagePlus, RefreshCw, Search, SwitchCamera } from 'lucide-react';
+import { BookOpen, Camera, ImagePlus, RefreshCw, SwitchCamera } from 'lucide-react';
 
 export interface CameraScannerHandle {
   captureFrame: () => void;
@@ -7,22 +7,13 @@ export interface CameraScannerHandle {
 
 interface CameraScannerProps {
   hasApiKey: boolean;
+  discoveredCount: number;
   onCapture: (dataUrl: string, source: 'camera' | 'gallery') => void;
-  onOpenSearch: () => void;
-  onQuickPick: (slug: string) => void;
+  onOpenPokedex: () => void;
 }
 
-const DEMO_POKEMON = [
-  { slug: 'pikachu', label: 'Pikachu' },
-  { slug: 'charizard', label: 'Charizard' },
-  { slug: 'bulbasaur', label: 'Bulbasaur' },
-  { slug: 'gengar', label: 'Gengar' },
-  { slug: 'eevee', label: 'Eevee' },
-  { slug: 'mewtwo', label: 'Mewtwo' },
-];
-
 export const CameraScanner = React.forwardRef<CameraScannerHandle, CameraScannerProps>(
-  ({ hasApiKey, onCapture, onOpenSearch, onQuickPick }, ref) => {
+  ({ hasApiKey, discoveredCount, onCapture, onOpenPokedex }, ref) => {
     const videoRef = useRef<HTMLVideoElement | null>(null);
     const streamRef = useRef<MediaStream | null>(null);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -62,7 +53,6 @@ export const CameraScanner = React.forwardRef<CameraScannerHandle, CameraScanner
             audio: false,
           });
         } catch {
-          // Fallback to any available camera (common on desktop webcams)
           stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
         }
 
@@ -77,7 +67,7 @@ export const CameraScanner = React.forwardRef<CameraScannerHandle, CameraScanner
         if (err?.name === 'NotAllowedError') {
           setErrorMsg('Permissão da câmera negada. Libere no navegador ou envie uma foto da galeria.');
         } else {
-          setErrorMsg('Nenhuma câmera disponível neste dispositivo. Envie uma foto da galeria ou teste abaixo!');
+          setErrorMsg('Nenhuma câmera disponível neste dispositivo. Envie uma foto da galeria para escanear!');
         }
       }
     };
@@ -198,7 +188,7 @@ export const CameraScanner = React.forwardRef<CameraScannerHandle, CameraScanner
                   className="hud-pill-btn"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  <ImagePlus size={15} />
+                  <ImagePlus size={14} />
                   Galeria
                 </button>
 
@@ -207,17 +197,17 @@ export const CameraScanner = React.forwardRef<CameraScannerHandle, CameraScanner
                   className="hud-capture-btn"
                   onClick={captureFrame}
                 >
-                  <Camera size={16} />
+                  <Camera size={15} />
                   ESCANEAR
                 </button>
 
                 <button
                   type="button"
                   className="hud-pill-btn"
-                  onClick={onOpenSearch}
+                  onClick={onOpenPokedex}
                 >
-                  <Search size={15} />
-                  Buscar
+                  <BookOpen size={14} />
+                  Dex ({discoveredCount})
                 </button>
               </div>
             </div>
@@ -237,7 +227,7 @@ export const CameraScanner = React.forwardRef<CameraScannerHandle, CameraScanner
                 onClick={() => fileInputRef.current?.click()}
               >
                 <ImagePlus size={15} />
-                Enviar foto da galeria
+                Escanear foto da galeria
               </button>
               <button
                 type="button"
@@ -250,19 +240,20 @@ export const CameraScanner = React.forwardRef<CameraScannerHandle, CameraScanner
             </div>
 
             <div className="quick-demo-strip">
-              <div className="quick-demo-label">Ou teste agora pela PokéAPI:</div>
-              <div className="quick-chips">
-                {DEMO_POKEMON.map((p) => (
-                  <button
-                    key={p.slug}
-                    type="button"
-                    className="quick-chip"
-                    onClick={() => onQuickPick(p.slug)}
-                  >
-                    {p.label}
-                  </button>
-                ))}
+              <div className="quick-demo-label">
+                {discoveredCount > 0
+                  ? `${discoveredCount} espécies registradas na sua Pokédex`
+                  : 'Escaneie Pokémon para desbloqueá-los na Pokédex'}
               </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={onOpenPokedex}
+                style={{ margin: '0 auto' }}
+              >
+                <BookOpen size={14} />
+                Abrir Minha Pokédex
+              </button>
             </div>
           </div>
         )}

@@ -1765,3 +1765,243 @@ body,
   color: #94a3b8;
   font-size: 12.5px;
 }
+
+/* ==================== ANIME / GAME POKEDEX SILHOUETTES & COLLECTION ==================== */
+.new-discovery-banner {
+  background: linear-gradient(90deg, rgba(250, 204, 21, 0.22), rgba(56, 189, 248, 0.22));
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  color: #fef08a;
+  border-radius: 9px;
+  padding: 5px 10px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-align: center;
+  animation: popIn 0.3s ease-out;
+}
+
+.silhouette-img {
+  filter: brightness(0) drop-shadow(0 0 2px rgba(148, 163, 184, 0.45));
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.evo-sprite-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.evo-lock-badge {
+  position: absolute;
+  bottom: 0;
+  right: -2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #0f172a;
+  border: 1px solid #475569;
+  color: #facc15;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.evo-card.locked {
+  border-style: dashed;
+  border-color: #334155;
+  background: rgba(15, 23, 42, 0.72);
+  color: #94a3b8;
+}
+
+.evo-card.locked:hover {
+  border-color: #facc15;
+}
+
+/* Dex Progress & Subtabs */
+.dex-progress-meta {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: #38bdf8;
+  margin-top: 2px;
+}
+
+.dex-progress-bar {
+  width: 100%;
+  height: 6px;
+  background: #1e293b;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.dex-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #22c55e);
+  border-radius: 999px;
+  transition: width 0.4s ease;
+}
+
+.dex-subtabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.dex-subtab-btn {
+  border-radius: 8px;
+  border: 1px solid #25344f;
+  background: #151f33;
+  color: #94a3b8;
+  padding: 6px 8px;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dex-subtab-btn.active {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: #38bdf8;
+  color: #e0f2fe;
+}
+
+.region-strip {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.region-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.region-pill {
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1px solid #334155;
+  background: #151f33;
+  color: #94a3b8;
+  padding: 4px 10px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.region-pill.active {
+  background: #dc0a2d;
+  border-color: #fb7185;
+  color: #ffffff;
+}
+
+/* National Dex 3-Column Silhouette Grid */
+.dex-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.dex-slot {
+  position: relative;
+  border-radius: 11px;
+  border: 1px solid #25344f;
+  background: #151f33;
+  padding: 18px 6px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  color: #f8fafc;
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.15s;
+}
+
+.dex-slot.unlocked {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.14) 0%, #151f33 100%);
+}
+
+.dex-slot.unlocked:hover {
+  border-color: #38bdf8;
+  transform: translateY(-1px);
+}
+
+.dex-slot.locked {
+  border-style: dashed;
+  border-color: #243147;
+  background: #0f172a;
+  color: #64748b;
+}
+
+.dex-slot-num {
+  position: absolute;
+  top: 5px;
+  left: 6px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: #94a3b8;
+}
+
+.dex-slot-lock {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  color: #475569;
+}
+
+.dex-slot-img {
+  width: 52px;
+  height: 52px;
+  object-fit: contain;
+}
+
+.dex-slot-name {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* In-screen Locked Toast */
+.locked-toast {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 15;
+  background: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(250, 204, 21, 0.65);
+  border-radius: 12px;
+  padding: 9px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #fef9c3;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65);
+  animation: popIn 0.2s ease-out;
+}
+
+.toast-scan-btn {
+  flex-shrink: 0;
+  border-radius: 8px;
+  border: none;
+  background: #0284c7;
+  color: #ffffff;
+  padding: 5px 9px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}

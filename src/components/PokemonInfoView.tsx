@@ -3,6 +3,7 @@ import {
   ArrowDown,
   Camera,
   Eye,
+  Lock,
   Sparkles,
   Square,
   Volume2,
@@ -17,6 +18,8 @@ interface PokemonInfoViewProps {
   pokemon: PokemonDetails;
   activeTab: InfoTab;
   onTabChange: (tab: InfoTab) => void;
+  discoveredIds: Set<number>;
+  isNewDiscovery: boolean;
   capturedPhoto: string | null;
   visualNote: string | null;
   customDescriptionPt: string | null;
@@ -25,6 +28,7 @@ interface PokemonInfoViewProps {
   onStopSpeak: () => void;
   onPlayCry: () => void;
   onSelectEvolution: (slug: string) => void;
+  onSelectLockedEvolution: (dexId: number) => void;
 }
 
 function getStatColor(val: number): string {
@@ -37,25 +41,52 @@ function getStatColor(val: number): string {
 const EvolutionTree: React.FC<{
   stage: EvolutionStage;
   currentId: number;
+  discoveredIds: Set<number>;
   onSelect: (slug: string) => void;
-}> = ({ stage, currentId, onSelect }) => {
+  onSelectLocked: (dexId: number) => void;
+}> = ({ stage, currentId, discoveredIds, onSelect, onSelectLocked }) => {
+  const isDiscovered = stage.id === currentId || discoveredIds.has(stage.id);
+
   return (
     <div className="evo-branch">
       {stage.triggerText && (
         <div className="evo-arrow">
           <ArrowDown size={14} />
-          <span>{stage.triggerText}</span>
+          <span>{isDiscovered ? stage.triggerText : '???'}</span>
         </div>
       )}
 
       <button
         type="button"
-        className={`evo-card ${stage.id === currentId ? 'current' : ''}`}
-        onClick={() => onSelect(stage.slug)}
+        className={`evo-card ${stage.id === currentId ? 'current' : ''} ${
+          !isDiscovered ? 'locked' : ''
+        }`}
+        onClick={() => (isDiscovered ? onSelect(stage.slug) : onSelectLocked(stage.id))}
+        title={
+          isDiscovered
+            ? `Ver ${stage.name}`
+            : 'Pokémon não escaneado — escaneie com a câmera para revelar!'
+        }
       >
-        <img src={stage.sprite} alt={stage.name} loading="lazy" />
-        <span className="evo-card-name">{stage.name}</span>
-        <span className="evo-card-id">#{String(stage.id).padStart(4, '0')}</span>
+        <div className="evo-sprite-wrap">
+          <img
+            src={stage.sprite}
+            alt={isDiscovered ? stage.name : 'Pokémon desconhecido'}
+            className={!isDiscovered ? 'silhouette-img' : ''}
+            loading="lazy"
+            draggable={false}
+          />
+          {!isDiscovered && (
+            <span className="evo-lock-badge" aria-hidden="true">
+              <Lock size={10} />
+            </span>
+          )}
+        </div>
+        <span className="evo-card-name">{isDiscovered ? stage.name : '???'}</span>
+        <span className="evo-card-id">
+          #{String(stage.id).padStart(4, '0')}
+          {!isDiscovered ? ' • Não visto' : ''}
+        </span>
       </button>
 
       {stage.evolvesTo.length > 0 && (
@@ -65,7 +96,9 @@ const EvolutionTree: React.FC<{
               key={child.id}
               stage={child}
               currentId={currentId}
+              discoveredIds={discoveredIds}
               onSelect={onSelect}
+              onSelectLocked={onSelectLocked}
             />
           ))}
         </div>
@@ -78,6 +111,8 @@ export const PokemonInfoView: React.FC<PokemonInfoViewProps> = ({
   pokemon,
   activeTab,
   onTabChange,
+  discoveredIds,
+  isNewDiscovery,
   capturedPhoto,
   visualNote,
   customDescriptionPt,
@@ -86,6 +121,7 @@ export const PokemonInfoView: React.FC<PokemonInfoViewProps> = ({
   onStopSpeak,
   onPlayCry,
   onSelectEvolution,
+  onSelectLockedEvolution,
 }) => {
   const [showShiny, setShowShiny] = useState(false);
   const [showCapturedPhoto, setShowCapturedPhoto] = useState(false);
@@ -116,6 +152,12 @@ export const PokemonInfoView: React.FC<PokemonInfoViewProps> = ({
           background: `radial-gradient(circle at 55% 32%, ${primaryColor}55 0%, ${secondaryColor}24 46%, #0c1322 100%)`,
         }}
       >
+        {isNewDiscovery && (
+          <div className="new-discovery-banner">
+            ★ NOVO REGISTRO ADICIONADO À POKÉDEX!
+          </div>
+        )}
+
         <div className="info-top-row">
           <div>
             <div className="pokemon-dex-num">#{String(pokemon.id).padStart(4, '0')}</div>
@@ -374,13 +416,15 @@ export const PokemonInfoView: React.FC<PokemonInfoViewProps> = ({
         {activeTab === 'evolution' && (
           <div className="evo-list">
             <h3 className="section-heading" style={{ textAlign: 'center' }}>
-              Toque em qualquer estágio para abrir
+              Evoluções não escaneadas aparecem em silhueta
             </h3>
             {pokemon.evolutionChain ? (
               <EvolutionTree
                 stage={pokemon.evolutionChain}
                 currentId={pokemon.id}
+                discoveredIds={discoveredIds}
                 onSelect={onSelectEvolution}
+                onSelectLocked={onSelectLockedEvolution}
               />
             ) : (
               <div className="empty-state">Este Pokémon não possui cadeia de evolução registrada.</div>

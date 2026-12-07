@@ -1,21 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Camera,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   Download,
-  History,
   KeyRound,
+  Lock,
   Search,
   Settings,
 } from 'lucide-react';
 import { CameraScanner, CameraScannerHandle } from './components/CameraScanner';
 import { InfoTab, PokemonInfoView } from './components/PokemonInfoView';
 import { HistoryView } from './components/HistoryView';
-import { SearchOverlay } from './components/SearchOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import {
   PokedexSettings,
@@ -40,7 +40,7 @@ import {
 } from './services/pokedexAudio';
 import { loadHistory, loadSettings, saveHistory, saveSettings } from './services/storage';
 
-type ScreenMode = 'camera' | 'scanning' | 'scan-fallback' | 'info' | 'history' | 'search';
+type ScreenMode = 'camera' | 'scanning' | 'scan-fallback' | 'info' | 'history';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -51,6 +51,7 @@ const INFO_TABS: InfoTab[] = ['about', 'stats', 'evolution'];
 
 export default function App() {
   const cameraRef = useRef<CameraScannerHandle | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const [mode, setMode] = useState<ScreenMode>('camera');
   const [infoTab, setInfoTab] = useState<InfoTab>('about');
@@ -60,8 +61,9 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [currentPokemon, setCurrentPokemon] = useState<PokemonDetails | null>(null);
+  const [isNewDiscovery, setIsNewDiscovery] = useState(false);
   const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
-  const [capturedSource, setCapturedSource] = useState<'camera' | 'gallery' | 'manual'>('manual');
+  const [capturedSource, setCapturedSource] = useState<'camera' | 'gallery' | 'manual'>('camera');
   const [visualNote, setVisualNote] = useState<string | null>(null);
   const [customDescriptionPt, setCustomDescriptionPt] = useState<string | null>(null);
 
@@ -72,10 +74,28 @@ export default function App() {
     needsKey: boolean;
   } | null>(null);
   const [fallbackSearch, setFallbackSearch] = useState('');
+  const [lockedToast, setLockedToast] = useState<string | null>(null);
 
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [orbFlash, setOrbFlash] = useState<'idle' | 'success' | 'error'>('idle');
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  // Set of all discovered Pokémon IDs (only species the user has scanned)
+  const discoveredIds = useMemo(
+    () => new Set(history.map((entry) => entry.pokemonId)),
+    [history]
+  );
+
+  // Sorted list of latest scan entry per unique discovered species (for D-Pad browsing)
+  const discoveredList = useMemo(() => {
+    const map = new Map<number, ScanHistoryEntry>();
+    for (const entry of history) {
+      if (!map.has(entry.pokemonId)) {
+        map.set(entry.pokemonId, entry);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.pokemonId - b.pokemonId);
+  }, [history]);
 
   useEffect(() => {
     fetchPokemonIndex()
@@ -93,8 +113,22 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    return () => stopPokedexSpeech();
+    return () => {
+      stopPokedexSpeech();
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
   }, []);
+
+  const showLockedToast = useCallback(
+    (dexId: number) => {
+      playErrorSfx(settings.playSfx);
+      const formattedId = `#${String(dexId).padStart(4, '0')}`;
+      setLockedToast(`${formattedId} ainda não escaneado! Aponte a câmera para desbloquear.`);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => setLockedToast(null), 3400);
+    },
+    [settings.playSfx]
+  );
 
   const flashOrb = (state: 'success' | 'error') => {
     setOrbFlash(state);
@@ -102,12 +136,11 @@ export default function App() {
   };
 
   const announcePokemon = useCallback(
-    (pokemon: PokemonDetails, descriptionPt: string | null) => {
-      const typesPt = pokemon.types.join(' e ');
+    (pokemon: PokemonDetails, descriptionPt: string | null, isNew: boolean) => {
       const desc = descriptionPt || pokemon.description;
-      const speechText = `${pokemon.name}. ${pokemon.genus}. ${desc}`;
+      const prefix = isNew ? 'Novo registro na Pokédex! ' : '';
+      const speechText = `${prefix}${pokemon.name}. ${pokemon.genus}. ${desc}`;
       if (!speechText.trim()) return;
-      void typesPt;
       speakPokedexEntry(
         speechText,
         () => setIsSpeaking(true),
@@ -170,17 +203,21 @@ export default function App() {
     ) => {
       stopPokedexSpeech();
       setIsSpeaking(false);
+      setLockedToast(null);
       setScanStatusText(`CONSULTANDO POKÉAPI...`);
       setMode('scanning');
 
       try {
         const details = await fetchPokemonDetails(query);
         const photoToUse = opts?.photo !== undefined ? opts.photo : null;
-        const sourceToUse = opts?.source ?? 'manual';
+        const sourceToUse = opts?.source ?? 'camera';
         const noteToUse = opts?.visualNote ?? null;
         const descToUse = opts?.descriptionPt ?? null;
+        const shouldRecord = opts?.recordHistory !== false;
+        const newlyDiscovered = shouldRecord && !discoveredIds.has(details.id);
 
         setCurrentPokemon(details);
+        setIsNewDiscovery(newlyDiscovered);
         setCapturedPhoto(photoToUse);
         setCapturedSource(sourceToUse);
         setVisualNote(noteToUse);
@@ -190,13 +227,13 @@ export default function App() {
         flashOrb('success');
         playScanMatchSfx(settings.playSfx);
 
-        if (opts?.recordHistory !== false) {
+        if (shouldRecord) {
           void registerHistoryEntry(details, photoToUse, sourceToUse, noteToUse, descToUse);
         }
 
         if (settings.autoSpeak) {
           playPokemonCry(details.cryUrl).then(() => {
-            announcePokemon(details, descToUse);
+            announcePokemon(details, descToUse, newlyDiscovered);
           });
         }
       } catch (err: any) {
@@ -210,13 +247,27 @@ export default function App() {
         setMode('scan-fallback');
       }
     },
-    [announcePokemon, registerHistoryEntry, settings.autoSpeak, settings.playSfx]
+    [announcePokemon, discoveredIds, registerHistoryEntry, settings.autoSpeak, settings.playSfx]
+  );
+
+  const openDiscoveredEntry = useCallback(
+    (entry: ScanHistoryEntry) => {
+      void openPokemonByQuery(entry.slug, {
+        photo: entry.photoThumb,
+        source: entry.source,
+        visualNote: entry.visualNote,
+        descriptionPt: entry.descriptionPt,
+        recordHistory: false,
+      });
+    },
+    [openPokemonByQuery]
   );
 
   const handleCaptureImage = useCallback(
     async (dataUrl: string, source: 'camera' | 'gallery') => {
       stopPokedexSpeech();
       setIsSpeaking(false);
+      setLockedToast(null);
       playShutterSfx(settings.playSfx);
 
       setCapturedPhoto(dataUrl);
@@ -227,7 +278,7 @@ export default function App() {
       if (!settings.apiKey.trim()) {
         setFallbackNotice({
           message:
-            'Foto capturada! Configure sua chave gratuita da Gemini API (Google AI Studio) para identificar automaticamente, ou digite o Pokémon abaixo.',
+            'Foto capturada! Configure sua chave gratuita da Gemini API (Google AI Studio) para identificar automaticamente, ou informe qual Pokémon você fotografou abaixo.',
           isError: false,
           needsKey: true,
         });
@@ -247,7 +298,7 @@ export default function App() {
           setFallbackNotice({
             message:
               result.visualNote ||
-              'Nenhum Pokémon reconhecível foi detectado nesta foto. Tente aproximar ou busque manualmente abaixo.',
+              'Nenhum Pokémon reconhecível foi detectado nesta foto. Tente aproximar ou informar abaixo.',
             isError: false,
             needsKey: false,
           });
@@ -299,6 +350,7 @@ export default function App() {
       playClickSfx(settings.playSfx);
       stopPokedexSpeech();
       setIsSpeaking(false);
+      setLockedToast(null);
       setMode('camera');
     }
   };
@@ -314,7 +366,7 @@ export default function App() {
           stopPokedexSpeech();
           setIsSpeaking(false);
         } else {
-          announcePokemon(currentPokemon, customDescriptionPt);
+          announcePokemon(currentPokemon, customDescriptionPt, false);
         }
       }
       return;
@@ -328,18 +380,21 @@ export default function App() {
             ? (idx + 1) % INFO_TABS.length
             : (idx - 1 + INFO_TABS.length) % INFO_TABS.length;
         setInfoTab(INFO_TABS[nextIdx]);
-      } else if (dir === 'up') {
-        const prevId = currentPokemon.id > 1 ? currentPokemon.id - 1 : 1025;
-        void openPokemonByQuery(prevId, { recordHistory: false });
-      } else if (dir === 'down') {
-        const nextId = currentPokemon.id < 1025 ? currentPokemon.id + 1 : 1;
-        void openPokemonByQuery(nextId, { recordHistory: false });
+      } else if ((dir === 'up' || dir === 'down') && discoveredList.length > 1) {
+        // Only navigate among discovered Pokémon (never spoil unscanned ones!)
+        const currentIdx = discoveredList.findIndex((e) => e.pokemonId === currentPokemon.id);
+        const safeIdx = currentIdx >= 0 ? currentIdx : 0;
+        const nextIdx =
+          dir === 'down'
+            ? (safeIdx + 1) % discoveredList.length
+            : (safeIdx - 1 + discoveredList.length) % discoveredList.length;
+        openDiscoveredEntry(discoveredList[nextIdx]);
       }
       return;
     }
 
     if (dir === 'left') setMode('camera');
-    if (dir === 'right') setMode('search');
+    if (dir === 'right') setMode('history');
     if (dir === 'up') setMode('history');
     if (dir === 'down' && currentPokemon) setMode('info');
   };
@@ -352,16 +407,17 @@ export default function App() {
     lcdSub = scanStatusText;
   } else if (mode === 'info' && currentPokemon) {
     lcdTitle = `#${String(currentPokemon.id).padStart(4, '0')} ${currentPokemon.name}`;
-    lcdSub = isSpeaking ? 'VOZ POKÉDEX ATIVA...' : `D-PAD: ABAS / ±1 DEX`;
+    lcdSub = isSpeaking
+      ? 'VOZ POKÉDEX ATIVA...'
+      : isNewDiscovery
+        ? '★ NOVO REGISTRO!'
+        : `DEX: ${discoveredIds.size} DESCOBERTOS`;
   } else if (mode === 'history') {
-    lcdTitle = `DEX: ${new Set(history.map((h) => h.pokemonId)).size} ESPÉCIES`;
-    lcdSub = `${history.length} REGISTROS SALVOS`;
-  } else if (mode === 'search') {
-    lcdTitle = 'BUSCA POKÉAPI';
-    lcdSub = '1025 POKÉMON INDEXADOS';
+    lcdTitle = `DEX: ${discoveredIds.size} / 1025`;
+    lcdSub = `${history.length} ESCANEAMENTOS`;
   } else if (mode === 'scan-fallback') {
     lcdTitle = 'AÇÃO NECESSÁRIA';
-    lcdSub = 'BUSQUE OU CONFIGURE IA';
+    lcdSub = 'IDENTIFIQUE OU CONFIGURE IA';
   }
 
   const orbClass = [
@@ -401,6 +457,7 @@ export default function App() {
                 playClickSfx(settings.playSfx);
                 stopPokedexSpeech();
                 setIsSpeaking(false);
+                setLockedToast(null);
                 setMode('camera');
               }}
             />
@@ -430,12 +487,13 @@ export default function App() {
               className={`hw-icon-btn ${mode === 'history' ? 'active' : ''}`}
               onClick={() => {
                 playClickSfx(settings.playSfx);
+                setLockedToast(null);
                 setMode((m) => (m === 'history' ? 'camera' : 'history'));
               }}
-              title="Histórico de Pokémon escaneados"
+              title="Minha Pokédex (espécies descobertas)"
             >
-              <History size={16} />
-              {history.length > 0 && <span className="badge-count">{history.length}</span>}
+              <BookOpen size={16} />
+              {discoveredIds.size > 0 && <span className="badge-count">{discoveredIds.size}</span>}
             </button>
             <button
               type="button"
@@ -464,12 +522,12 @@ export default function App() {
                 <CameraScanner
                   ref={cameraRef}
                   hasApiKey={Boolean(settings.apiKey.trim())}
+                  discoveredCount={discoveredIds.size}
                   onCapture={handleCaptureImage}
-                  onOpenSearch={() => {
+                  onOpenPokedex={() => {
                     playClickSfx(settings.playSfx);
-                    setMode('search');
+                    setMode('history');
                   }}
-                  onQuickPick={(slug) => void openPokemonByQuery(slug, { source: 'manual' })}
                 />
               )}
 
@@ -552,7 +610,7 @@ export default function App() {
                   )}
 
                   <div>
-                    <div className="section-heading">Identificar manualmente na PokéAPI</div>
+                    <div className="section-heading">Registrar manualmente a partir da foto</div>
                     <form
                       className="search-input-wrap"
                       onSubmit={(e) => {
@@ -565,7 +623,7 @@ export default function App() {
                         void openPokemonByQuery(target, {
                           photo: capturedPhoto,
                           source: capturedSource,
-                          visualNote: capturedPhoto ? 'Identificado manualmente a partir da foto' : null,
+                          visualNote: capturedPhoto ? 'Registrado a partir da sua foto' : null,
                         });
                       }}
                     >
@@ -573,7 +631,7 @@ export default function App() {
                       <input
                         type="text"
                         className="search-input"
-                        placeholder="Digite o nome ou nº (ex: Pikachu)..."
+                        placeholder="Qual Pokémon está na foto? (ex: Pikachu)"
                         value={fallbackSearch}
                         onChange={(e) => setFallbackSearch(e.target.value)}
                       />
@@ -583,7 +641,7 @@ export default function App() {
                           className="btn-primary"
                           style={{ padding: '5px 10px', fontSize: 11.5 }}
                         >
-                          Buscar
+                          Registrar
                         </button>
                       )}
                     </form>
@@ -600,7 +658,7 @@ export default function App() {
                                 photo: capturedPhoto,
                                 source: capturedSource,
                                 visualNote: capturedPhoto
-                                  ? 'Identificado manualmente a partir da foto'
+                                  ? 'Registrado a partir da sua foto'
                                   : null,
                               })
                             }
@@ -625,38 +683,33 @@ export default function App() {
                     playClickSfx(settings.playSfx);
                     setInfoTab(tab);
                   }}
+                  discoveredIds={discoveredIds}
+                  isNewDiscovery={isNewDiscovery}
                   capturedPhoto={capturedPhoto}
                   visualNote={visualNote}
                   customDescriptionPt={customDescriptionPt}
                   isSpeaking={isSpeaking}
-                  onSpeak={() => announcePokemon(currentPokemon, customDescriptionPt)}
+                  onSpeak={() => announcePokemon(currentPokemon, customDescriptionPt, false)}
                   onStopSpeak={() => {
                     stopPokedexSpeech();
                     setIsSpeaking(false);
                   }}
                   onPlayCry={() => void playPokemonCry(currentPokemon.cryUrl)}
-                  onSelectEvolution={(slug) =>
-                    void openPokemonByQuery(slug, {
-                      photo: null,
-                      source: 'manual',
-                      recordHistory: true,
-                    })
-                  }
+                  onSelectEvolution={(slug) => {
+                    const match = discoveredList.find((e) => e.slug === slug);
+                    if (match) {
+                      openDiscoveredEntry(match);
+                    }
+                  }}
+                  onSelectLockedEvolution={showLockedToast}
                 />
               )}
 
               {mode === 'history' && (
                 <HistoryView
                   entries={history}
-                  onSelect={(entry) =>
-                    void openPokemonByQuery(entry.slug, {
-                      photo: entry.photoThumb,
-                      source: entry.source,
-                      visualNote: entry.visualNote,
-                      descriptionPt: entry.descriptionPt,
-                      recordHistory: false,
-                    })
-                  }
+                  onSelect={openDiscoveredEntry}
+                  onLockedClick={showLockedToast}
                   onDelete={(uid) => {
                     setHistory((prev) => {
                       const next = prev.filter((item) => item.uid !== uid);
@@ -668,21 +721,31 @@ export default function App() {
                     setHistory([]);
                     saveHistory([]);
                   }}
-                  onOpenCamera={() => setMode('camera')}
+                  onOpenCamera={() => {
+                    setLockedToast(null);
+                    setMode('camera');
+                  }}
                 />
               )}
 
-              {mode === 'search' && (
-                <SearchOverlay
-                  pokemonIndex={pokemonIndex}
-                  onSelectPokemon={(q) =>
-                    void openPokemonByQuery(q, {
-                      photo: null,
-                      source: 'manual',
-                      recordHistory: true,
-                    })
-                  }
-                />
+              {lockedToast && (
+                <div className="locked-toast" role="status">
+                  <Lock size={14} style={{ flexShrink: 0, color: '#facc15' }} />
+                  <span style={{ flex: 1 }}>{lockedToast}</span>
+                  <button
+                    type="button"
+                    className="toast-scan-btn"
+                    onClick={() => {
+                      setLockedToast(null);
+                      stopPokedexSpeech();
+                      setIsSpeaking(false);
+                      setMode('camera');
+                    }}
+                  >
+                    <Camera size={12} />
+                    Câmera
+                  </button>
+                </div>
               )}
             </div>
 
@@ -692,7 +755,7 @@ export default function App() {
                 {mode === 'camera'
                   ? 'APONTE PARA UM POKÉMON'
                   : mode === 'info'
-                    ? 'KANTO DEX • POKEAPI'
+                    ? 'KANTO DEX • DESCOBERTO'
                     : 'SISTEMA POKÉDEX'}
               </span>
               <div className="speaker-grille" aria-hidden="true">
@@ -726,6 +789,7 @@ export default function App() {
                   playClickSfx(settings.playSfx);
                   stopPokedexSpeech();
                   setIsSpeaking(false);
+                  setLockedToast(null);
                   setMode('camera');
                 }}
               >
@@ -737,11 +801,12 @@ export default function App() {
                 className="pill-btn pill-blue"
                 onClick={() => {
                   playClickSfx(settings.playSfx);
-                  setMode('search');
+                  setLockedToast(null);
+                  setMode('history');
                 }}
               >
-                <Search size={11} />
-                Buscar
+                <BookOpen size={11} />
+                Pokédex
               </button>
             </div>
 
@@ -757,7 +822,7 @@ export default function App() {
               className="dpad-btn dpad-up"
               onClick={() => handleDpad('up')}
               aria-label="Anterior"
-              title="Pokémon anterior / Histórico"
+              title="Pokémon descoberto anterior / Pokédex"
             >
               <ChevronUp size={15} />
             </button>
@@ -766,7 +831,7 @@ export default function App() {
               className="dpad-btn dpad-down"
               onClick={() => handleDpad('down')}
               aria-label="Próximo"
-              title="Próximo Pokémon"
+              title="Próximo Pokémon descoberto"
             >
               <ChevronDown size={15} />
             </button>
@@ -784,7 +849,7 @@ export default function App() {
               className="dpad-btn dpad-right"
               onClick={() => handleDpad('right')}
               aria-label="Próxima aba"
-              title="Próxima aba / Busca"
+              title="Próxima aba / Pokédex"
             >
               <ChevronRight size={15} />
             </button>
