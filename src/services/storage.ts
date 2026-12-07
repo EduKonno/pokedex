@@ -36,16 +36,23 @@ export function loadSettings(): PokedexSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) {
-      return { apiKey: envKey, autoSpeak: true, playSfx: true };
+      return { apiKey: envKey, autoSpeak: true, playSfx: true, animalTolerance: 'balanced' };
     }
     const parsed = JSON.parse(raw) as Partial<PokedexSettings>;
+    const validTolerance =
+      parsed.animalTolerance === 'strict' ||
+      parsed.animalTolerance === 'balanced' ||
+      parsed.animalTolerance === 'relaxed'
+        ? parsed.animalTolerance
+        : 'balanced';
     return {
       apiKey: parsed.apiKey !== undefined ? parsed.apiKey : envKey,
       autoSpeak: parsed.autoSpeak ?? true,
       playSfx: parsed.playSfx ?? true,
+      animalTolerance: validTolerance,
     };
   } catch {
-    return { apiKey: envKey, autoSpeak: true, playSfx: true };
+    return { apiKey: envKey, autoSpeak: true, playSfx: true, animalTolerance: 'balanced' };
   }
 }
 

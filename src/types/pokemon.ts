@@ -61,10 +61,13 @@ export interface PokemonDetails {
 }
 
 export type ScanRejectionType = 'none' | 'not_pokemon_animal' | 'no_pokemon';
+export type AnimalTolerance = 'strict' | 'balanced' | 'relaxed';
 
 export interface GeminiScanResult {
   identified: boolean;
   rejectionType: ScanRejectionType;
+  isRealAnimalMatch: boolean;
+  similarityPercent: number | null;
   pokemonName: string;
   englishSlug: string;
   pokedexNumber: number | null;
@@ -91,6 +94,7 @@ export interface PokedexSettings {
   apiKey: string;
   autoSpeak: boolean;
   playSfx: boolean;
+  animalTolerance: AnimalTolerance;
 }
 
 export interface PokemonIndexItem {

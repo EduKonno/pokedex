@@ -1,4 +1,4 @@
-import { GeminiScanResult, ScanRejectionType } from '../types/pokemon';
+import { AnimalTolerance, GeminiScanResult, ScanRejectionType } from '../types/pokemon';
 
 const FALLBACK_MODELS = [
   'gemini-2.5-flash',
@@ -186,12 +186,33 @@ async function discoverAvailableModels(apiKey: string): Promise<string[]> {
   return unique;
 }
 
-const PROMPT = `Você é o scanner visual de uma Pokédex oficial.
-Analise a foto e verifique se há um Pokémon oficial (carta TCG, pelúcia, boneco, desenho feito à mão, tela de celular/TV/jogo, pôster ou ilustração).
+function getMinSimilarityThreshold(tolerance: AnimalTolerance): number {
+  if (tolerance === 'strict') return 101;
+  if (tolerance === 'relaxed') return 45;
+  return 65;
+}
+
+function buildPrompt(tolerance: AnimalTolerance): string {
+  const animalRule =
+    tolerance === 'strict'
+      ? `2. Se NÃO for um Pokémon oficial, mas houver um animal real (ex: cachorro, gato, pássaro, peixe, inseto), pessoa ou personagem de outra obra: identified=false, rejectionType="not_pokemon_animal", isRealAnimalMatch=false, similarityPercent=0, visualNote="nome curto do animal/ser em PT-BR (ex: Cachorro)", pokemonName="", englishSlug="", pokedexNumber=null, descriptionPt="".`
+      : tolerance === 'relaxed'
+        ? `2. Se for um ANIMAL REAL (ex: cachorro, gato, pássaro, peixe, tartaruga, sapo, lagarta, borboleta, coelho, hamster, raposa, pato, coruja, cavalo, inseto etc.) que lembre algum Pokémon baseado nesse animal (taxa de tolerância ALTA, semelhança >= 45%):
+   - Associe ao Pokémon mais semelhante em espécie/cor/aparência (ex: corgi->yamper, cachorro laranja->growlithe, gato->meowth/litten/skitty, pombo->pidove/pidgey, tartaruga->squirtle, peixe dourado->goldeen/magikarp, lagarta->caterpie, sapo->froakie/politoed, pato->psyduck, raposa->vulpix, rato->rattata/pikachu).
+   - Retorne identified=true, rejectionType="none", isRealAnimalMatch=true, similarityPercent=(número inteiro 45-95), visualNote="frase curta em PT-BR (ex: 'Cachorro semelhante ao Growlithe')", descriptionPt=descrição estilo Pokédex em PT-BR.
+   - Se for uma PESSOA, personagem de outra obra ou animal irreconhecível (<45%): identified=false, rejectionType="not_pokemon_animal", isRealAnimalMatch=false, similarityPercent=(0-44), visualNote="nome curto em PT-BR", pokemonName="", englishSlug="", pokedexNumber=null, descriptionPt="".`
+        : `2. Se for um ANIMAL REAL: alguns Pokémon são baseados em animais reais — aplique uma taxa de tolerância EQUILIBRADA (semelhança visual >= 65% considerando espécie, cor, formato e porte):
+   - Se o animal real se parecer claramente com um Pokémon inspirado nele (ex: corgi->yamper, pombo->pidove/pidgey, lagarta verde->caterpie, tartaruga->squirtle, peixe dourado->goldeen/magikarp, gato laranja/preto->meowth/litten, raposa->vulpix, sapo->froakie/politoed, borboleta->butterfree, coruja->hoothoot/rowlet, pato->psyduck, cachorro caramelo/tigre->growlithe/rockruff, caranguejo->krabby): retorne identified=true, rejectionType="none", isRealAnimalMatch=true, similarityPercent=(número inteiro 65-95), visualNote="frase curta em PT-BR (ex: 'Pombo semelhante ao Pidove')", descriptionPt=descrição estilo Pokédex em PT-BR.
+   - Se for um animal real que NÃO se pareça suficientemente com nenhum Pokémon (<65%), ou se for uma PESSOA ou personagem de outra obra: retorne identified=false, rejectionType="not_pokemon_animal", isRealAnimalMatch=false, similarityPercent=(0-64), visualNote="nome curto em PT-BR (ex: 'Cachorro')", pokemonName="", englishSlug="", pokedexNumber=null, descriptionPt="".`;
+
+  return `Você é o scanner visual de uma Pokédex oficial.
+Analise a foto e verifique se há um Pokémon oficial (carta TCG, pelúcia, boneco, desenho feito à mão, tela de celular/TV/jogo, pôster ou ilustração) ou um animal real semelhante a um Pokémon.
 Responda EXCLUSIVAMENTE em JSON válido:
 {
   "identified": true ou false,
   "rejectionType": "none" | "not_pokemon_animal" | "no_pokemon",
+  "isRealAnimalMatch": true ou false,
+  "similarityPercent": número inteiro 0 a 100 ou null,
   "pokemonName": "Nome oficial do Pokémon (ex: Pikachu, Charizard)",
   "englishSlug": "slug base da PokéAPI (ex: pikachu, mr-mime, ho-oh, charizard)",
   "pokedexNumber": número inteiro da Pokédex Nacional ou null,
@@ -200,14 +221,16 @@ Responda EXCLUSIVAMENTE em JSON válido:
   "descriptionPt": "descrição estilo Pokédex em PT-BR (1-2 frases curtas, máximo 190 caracteres)"
 }
 Regras:
-1. Se houver um Pokémon oficial (mesmo em desenho simples feito à mão): identified=true, rejectionType="none", preencha pokemonName, englishSlug, visualNote e descriptionPt.
-2. Se NÃO for Pokémon, mas houver um animal real (ex: cachorro, gato, pássaro, peixe, inseto) ou criatura/personagem de outra obra: identified=false, rejectionType="not_pokemon_animal", visualNote="nome curto do animal em PT-BR (ex: Cachorro)", pokemonName="", englishSlug="", pokedexNumber=null, descriptionPt="".
-3. Se NÃO houver Pokémon nem animal na foto (objeto comum, parede, mesa, paisagem, ambiente vazio ou imagem borrada): identified=false, rejectionType="no_pokemon", visualNote="", pokemonName="", englishSlug="", pokedexNumber=null, descriptionPt="".`;
+1. Se houver um Pokémon oficial (mesmo em desenho simples feito à mão): identified=true, rejectionType="none", isRealAnimalMatch=false, similarityPercent=100, preencha pokemonName, englishSlug, visualNote e descriptionPt.
+${animalRule}
+3. Se NÃO houver Pokémon nem animal na foto (objeto comum, parede, mesa, paisagem, ambiente vazio ou imagem borrada): identified=false, rejectionType="no_pokemon", isRealAnimalMatch=false, similarityPercent=0, visualNote="", pokemonName="", englishSlug="", pokedexNumber=null, descriptionPt="".`;
+}
 
 async function requestModel(
   model: string,
   apiKey: string,
   base64Data: string,
+  prompt: string,
   disableThinking: boolean
 ): Promise<Response> {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -228,7 +251,7 @@ async function requestModel(
       contents: [
         {
           parts: [
-            { text: PROMPT },
+            { text: prompt },
             {
               inline_data: {
                 mime_type: 'image/jpeg',
@@ -274,7 +297,8 @@ function parseJsonResponse(rawText: string): Partial<GeminiScanResult> {
 
 export async function identifyPokemonWithGemini(
   imageDataUrl: string,
-  apiKey: string
+  apiKey: string,
+  animalTolerance: AnimalTolerance = 'balanced'
 ): Promise<GeminiScanResult> {
   const cleanKey = apiKey.trim();
   if (!cleanKey) {
@@ -291,6 +315,8 @@ export async function identifyPokemonWithGemini(
     throw new GeminiApiError('Imagem inválida para análise.', 'PARSE');
   }
 
+  const prompt = buildPrompt(animalTolerance);
+  const minSimilarity = getMinSimilarityThreshold(animalTolerance);
   const candidateModels = await discoverAvailableModels(cleanKey);
   const maxAttempts = Math.min(candidateModels.length, 6);
 
@@ -303,7 +329,7 @@ export async function identifyPokemonWithGemini(
 
     let res: Response;
     try {
-      res = await requestModel(model, cleanKey, base64Data, tryDisableThinking);
+      res = await requestModel(model, cleanKey, base64Data, prompt, tryDisableThinking);
     } catch {
       throw new GeminiApiError(
         'Sem conexão com a Gemini API. Verifique sua internet ou tente novamente.',
@@ -320,7 +346,7 @@ export async function identifyPokemonWithGemini(
       }
       noThinkingModels.add(model);
       try {
-        res = await requestModel(model, cleanKey, base64Data, false);
+        res = await requestModel(model, cleanKey, base64Data, prompt, false);
       } catch {
         throw new GeminiApiError(
           'Sem conexão com a Gemini API. Verifique sua internet ou tente novamente.',
@@ -378,9 +404,27 @@ export async function identifyPokemonWithGemini(
       discoveredCache.set(cleanKey, reordered);
       persistModels(cleanKey, reordered);
 
-      const identified = Boolean(parsed.identified && (parsed.englishSlug || parsed.pokemonName));
+      const isRealAnimalMatch = Boolean(parsed.isRealAnimalMatch);
+      const similarityPercent =
+        typeof parsed.similarityPercent === 'number'
+          ? Math.max(0, Math.min(100, Math.round(parsed.similarityPercent)))
+          : null;
+
+      let identified = Boolean(parsed.identified && (parsed.englishSlug || parsed.pokemonName));
       let rejectionType: ScanRejectionType = 'none';
-      if (!identified) {
+
+      // Enforce similarity tolerance deterministically for real-animal matches
+      if (identified && isRealAnimalMatch) {
+        if (
+          animalTolerance === 'strict' ||
+          (similarityPercent !== null && similarityPercent < minSimilarity)
+        ) {
+          identified = false;
+          rejectionType = 'not_pokemon_animal';
+        }
+      }
+
+      if (!identified && rejectionType === 'none') {
         rejectionType =
           parsed.rejectionType === 'not_pokemon_animal' ? 'not_pokemon_animal' : 'no_pokemon';
       }
@@ -388,15 +432,17 @@ export async function identifyPokemonWithGemini(
       return {
         identified,
         rejectionType,
-        pokemonName: parsed.pokemonName || '',
-        englishSlug: (parsed.englishSlug || parsed.pokemonName || '').toLowerCase().trim(),
-        pokedexNumber: typeof parsed.pokedexNumber === 'number' ? parsed.pokedexNumber : null,
+        isRealAnimalMatch: identified ? isRealAnimalMatch : false,
+        similarityPercent,
+        pokemonName: identified ? parsed.pokemonName || '' : '',
+        englishSlug: identified ? (parsed.englishSlug || parsed.pokemonName || '').toLowerCase().trim() : '',
+        pokedexNumber: identified && typeof parsed.pokedexNumber === 'number' ? parsed.pokedexNumber : null,
         confidence:
           parsed.confidence === 'alta' || parsed.confidence === 'media' || parsed.confidence === 'baixa'
             ? parsed.confidence
             : 'media',
         visualNote: parsed.visualNote || '',
-        descriptionPt: parsed.descriptionPt || '',
+        descriptionPt: identified ? parsed.descriptionPt || '' : '',
       };
     } catch {
       lastError = new GeminiApiError('Não foi possível interpretar a resposta do scanner.', 'PARSE');

@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
 import { Check, Download, Eye, EyeOff, KeyRound, X } from 'lucide-react';
-import { PokedexSettings } from '../types/pokemon';
+import { AnimalTolerance, PokedexSettings } from '../types/pokemon';
+
+const TOLERANCE_OPTIONS: { value: AnimalTolerance; label: string; desc: string }[] = [
+  { value: 'strict', label: 'Estrita', desc: 'Só aceita Pokémon oficiais (rejeita animais reais)' },
+  { value: 'balanced', label: 'Equilibrada', desc: 'Aceita animais reais bem parecidos com Pokémon (≥ 65%)' },
+  { value: 'relaxed', label: 'Alta', desc: 'Associa quase qualquer pet/animal ao Pokémon mais parecido (≥ 45%)' },
+];
 
 interface SettingsModalProps {
   settings: PokedexSettings;
@@ -20,6 +26,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [apiKey, setApiKey] = useState(settings.apiKey);
   const [autoSpeak, setAutoSpeak] = useState(settings.autoSpeak);
   const [playSfx, setPlaySfx] = useState(settings.playSfx);
+  const [animalTolerance, setAnimalTolerance] = useState<AnimalTolerance>(settings.animalTolerance);
   const [showKey, setShowKey] = useState(false);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -28,9 +35,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       apiKey: apiKey.trim(),
       autoSpeak,
       playSfx,
+      animalTolerance,
     });
     onClose();
   };
+
+  const activeToleranceDesc =
+    TOLERANCE_OPTIONS.find((opt) => opt.value === animalTolerance)?.desc || '';
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -77,6 +88,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </a>
             . A chave fica salva apenas localmente neste navegador.
           </p>
+        </div>
+
+        <div>
+          <label className="field-label">Tolerância para animais reais</label>
+          <div className="segmented-control" role="radiogroup" aria-label="Tolerância para animais reais">
+            {TOLERANCE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                role="radio"
+                aria-checked={animalTolerance === opt.value}
+                className={`segmented-btn ${animalTolerance === opt.value ? 'active' : ''}`}
+                onClick={() => setAnimalTolerance(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <p className="field-help">{activeToleranceDesc}</p>
         </div>
 
         <div className="toggle-row">

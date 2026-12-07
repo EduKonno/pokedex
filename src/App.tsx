@@ -292,7 +292,11 @@ export default function App() {
       setMode('scanning');
 
       try {
-        const result = await identifyPokemonWithGemini(dataUrl, settings.apiKey);
+        const result = await identifyPokemonWithGemini(
+          dataUrl,
+          settings.apiKey,
+          settings.animalTolerance
+        );
 
         if (!result.identified) {
           playErrorSfx(settings.playSfx);
@@ -338,10 +342,16 @@ export default function App() {
         }
 
         const lookupQuery = result.englishSlug || result.pokedexNumber || result.pokemonName;
+        const noteText = result.isRealAnimalMatch
+          ? `Semelhança com animal real${
+              result.similarityPercent !== null ? ` (${result.similarityPercent}%)` : ''
+            }${result.visualNote ? ` — ${result.visualNote}` : ''}`
+          : result.visualNote || `Confiança ${result.confidence}`;
+
         await openPokemonByQuery(lookupQuery, {
           photo: dataUrl,
           source,
-          visualNote: result.visualNote || `Confiança ${result.confidence}`,
+          visualNote: noteText,
           descriptionPt: result.descriptionPt || null,
           recordHistory: true,
         });
@@ -357,7 +367,7 @@ export default function App() {
         setMode('scan-fallback');
       }
     },
-    [openPokemonByQuery, settings.apiKey, settings.autoSpeak, settings.playSfx]
+    [openPokemonByQuery, settings.animalTolerance, settings.apiKey, settings.autoSpeak, settings.playSfx]
   );
 
   const handleSaveSettings = (next: PokedexSettings) => {
